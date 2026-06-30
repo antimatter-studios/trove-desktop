@@ -1,0 +1,21 @@
+{
+  "language": { "name": "English" },
+  "app": { "title": "Trove" },
+  "unlock": {
+    "heading": "Unlock your vault",
+    "vaultFile": "Vault file",
+    "pathPlaceholder": "/path/to/vault.kdbx",
+    "browse": "Browse…",
+    "password": "Master password",
+    "submit": "Unlock",
+    "unlocking": "Unlocking…"
+  },
+  "entries": {
+    "heading": "Entries",
+    "count_one": "{{count}} entry",
+    "count_other": "{{count}} entries",
+    "empty": "This vault has no entries yet.",
+    "lock": "Lock",
+    "noUsername": "—"
+  }
+}
