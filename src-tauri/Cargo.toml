@@ -21,7 +21,9 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# trove-core is not yet on crates.io, so we consume it from the sibling repo by
-# path during early development. Switch to `trove-core = "0.3"` once it is
-# published (the GUI then tracks released versions like any other dependency).
-trove-core = { path = "../../trove/crates/trove-core" }
+# trove-core tracks released versions from crates.io so the GUI builds on a CI
+# runner without the sibling repo checked out. For local co-development of both
+# crates, override with a path in a Cargo config or add under [patch.crates-io]:
+#   [patch.crates-io]
+#   trove-core = { path = "../../trove/crates/trove-core" }
+trove-core = "0.4"

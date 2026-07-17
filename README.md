@@ -13,6 +13,19 @@ Early scaffold. Working vertical slice: open a `.kdbx` vault with a master passw
 and browse its entries. Creating entries, editing fields, and copy-to-clipboard are
 not built yet.
 
+## Install
+
+macOS (via Homebrew) — installs the app **and** the `trove`/`troved` runtime it
+depends on:
+
+```sh
+brew install --cask antimatter-studios/tap/trove-desktop
+```
+
+Linux and Windows: download the `.deb` / `.AppImage` (Linux) or `.exe` (Windows)
+from [Releases](https://github.com/antimatter-studios/trove-desktop/releases).
+Homebrew casks are macOS-only, so there is no `brew` path on those platforms.
+
 ## Develop
 
 ```sh
@@ -22,8 +35,9 @@ npm test               # frontend unit tests (Vitest)
 npm run test:rust      # backend tests (cargo)
 ```
 
-`trove-core` is consumed by path (`../../trove/crates/trove-core`) until it is
-published to crates.io, after which this will track a released version.
+`trove-core` is consumed from crates.io (`trove-core = "0.4"`) so CI builds without
+the sibling repo. To co-develop both crates locally, override it with a path via
+`[patch.crates-io]` in `src-tauri/Cargo.toml` (see the note there).
 
 ## License
 
