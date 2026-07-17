@@ -27,6 +27,9 @@ function UnlockScreen() {
     <main className="screen unlock">
       <form className="card" onSubmit={submit}>
         <h1 className="brand">{t('app.title')}</h1>
+        <p style={{ margin: '2px 0 10px', font: '600 11px/1 ui-monospace, monospace', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#d8b25e' }}>
+          v0.5.0 · new three-pane build
+        </p>
         <h2>{t('unlock.heading')}</h2>
 
         <label className="field">
