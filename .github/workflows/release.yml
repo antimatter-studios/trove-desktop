@@ -1,0 +1,183 @@
+# trove-desktop release pipeline
+#
+# Fires on a CalVer tag (`v2026.6.30` or bare `2026.6.30`) — or manual dispatch
+# — and builds the Tauri desktop bundles on native runners via tauri-action,
+# attaching them to a DRAFT GitHub Release on THIS repo:
+#   * macOS  (universal)  Trove_<version>_universal.dmg   (+ .app)
+#   * Linux  (x86_64)     trove-desktop_<version>_amd64.deb / .AppImage
+#   * Windows (x86_64)    Trove_<version>_x64-setup.exe    (NSIS)
+#
+# Homebrew is NOT published from here. The antimatter-studios/homebrew-tap repo
+# PULLS a published Release (reading the SHA256SUMS asset) when a deploy tag is
+# pushed in the tap, so this repo never pushes to the tap and needs no
+# cross-repo token. Casks are macOS-only; Linux/Windows users take the .deb /
+# .AppImage / .exe direct from the Release.
+#
+# macOS signing: tauri.conf.json hardcodes the Developer ID identity for local
+# builds. On CI the cert is imported by tauri-action when APPLE_CERTIFICATE is
+# set (then notarization + stapling kick in when the notarization triple is
+# present). Until those secrets exist the build strips the signing config and
+# produces an unsigned .app instead of failing on a missing keychain item.
+
+name: Release
+
+on:
+  push:
+    tags:
+      # CalVer YYYY.M(M).D(D) with optional leading `v` and optional suffix.
+      - '20[0-9][0-9].*.*'
+      - 'v20[0-9][0-9].*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS (universal)
+            platform: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          - label: Linux (x86_64)
+            platform: ubuntu-22.04
+            rust-targets: ''
+            args: ''
+          - label: Windows (x86_64)
+            platform: windows-latest
+            rust-targets: ''
+            args: ''
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            patchelf \
+            build-essential \
+            file
+
+      - run: npm ci
+
+      - name: Set release version from tag
+        # On a tag push the tag IS the version (v2026.6.30 → 2026.6.30). Write it
+        # into every place Tauri/npm/cargo reads a version from so the bundle,
+        # the .dmg filename, and the crate all agree. Skipped on dispatch — a
+        # non-tag build just uses the committed version and is not released.
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, re
+          ver = os.environ["REF_NAME"].lstrip("v")
+
+          tc = pathlib.Path("src-tauri/tauri.conf.json")
+          c = json.loads(tc.read_text()); c["version"] = ver
+          tc.write_text(json.dumps(c, indent=2) + "\n")
+
+          pj = pathlib.Path("package.json")
+          p = json.loads(pj.read_text()); p["version"] = ver
+          pj.write_text(json.dumps(p, indent=2) + "\n")
+
+          cg = pathlib.Path("src-tauri/Cargo.toml")
+          # Only the top-level (column-0) `version = "..."` — never dependency
+          # versions, which are indented or written as `foo = { version = ... }`.
+          txt = re.sub(r'(?m)^version = "[^"]*"', f'version = "{ver}"', cg.read_text(), count=1)
+          cg.write_text(txt)
+          print(f"version set to {ver}")
+          EOF
+
+      - name: Strip macOS signing config when no cert secret
+        # tauri.conf.json hardcodes the Developer ID identity. CI has no matching
+        # cert in its keychain unless APPLE_CERTIFICATE is provided; when absent,
+        # drop the signing section so the build produces an unsigned .app instead
+        # of failing with "The specified item could not be found in the keychain."
+        if: matrix.platform == 'macos-latest' && env.APPLE_CERTIFICATE == ''
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib
+          p = pathlib.Path("src-tauri/tauri.conf.json")
+          c = json.loads(p.read_text())
+          c.get("bundle", {}).pop("macOS", None)
+          p.write_text(json.dumps(c, indent=2) + "\n")
+          print("Stripped bundle.macOS — CI build will be unsigned")
+          EOF
+
+      - name: Build & upload (tauri-action)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # macOS signing + notarization. tauri-action imports the cert into a
+          # temp keychain when APPLE_CERTIFICATE is set; stapling runs once the
+          # notarization triple (APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID) is
+          # also present. Absent → the strip step above produced an unsigned .app
+          # (needs right-click → Open on first launch on other Macs).
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          # Attach to a release only on a tag push.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('Trove {0}', github.ref_name) || '' }}
+          releaseBody: ${{ startsWith(github.ref, 'refs/tags/') && format('Automated desktop build for `{0}`.', github.ref_name) || '' }}
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  # Publish the SHA256SUMS asset the tap reads. Runs once, after every platform
+  # has uploaded its artifacts to the (draft) Release. The tap deploy workflow
+  # greps this file for the .dmg checksum — it never re-downloads the bundle.
+  checksums:
+    name: Publish SHA256SUMS
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets, checksum, and re-upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist && cd dist
+          # Draft releases are visible to the token that owns the run.
+          gh release download "$TAG" --repo "$REPO" --pattern '*' --skip-existing
+          shasum -a 256 * > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --repo "$REPO" --clobber
